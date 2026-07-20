@@ -1,0 +1,96 @@
+# --- PVE Phantomic Kernel Config - Baremetal Edition ---
+# Optimized for AMD Ryzen 9 9950X (Zen 5) bare metal Proxmox host
+
+# =============================================================
+# Scheduler & Timer - Baremetal Optimized
+# =============================================================
+# 1000Hz timer for lower latency on physical hardware
+CONFIG_HZ_1000=y
+# CONFIG_HZ_250 is not set
+CONFIG_HZ=1000
+
+# Full preemption for responsive KVM host
+CONFIG_PREEMPT=y
+CONFIG_PREEMPT_DYNAMIC=y
+
+# Full tickless system support for high performance virtualized cores
+CONFIG_NO_HZ_FULL=y
+CONFIG_NO_HZ_IDLE=y
+CONFIG_NO_HZ=y
+CONFIG_CONTEXT_TRACKING_USER=y
+
+# =============================================================
+# Memory Management
+# =============================================================
+CONFIG_LRU_GEN=y
+CONFIG_LRU_GEN_ENABLED=y
+CONFIG_TRANSPARENT_HUGEPAGE=y
+CONFIG_TRANSPARENT_HUGEPAGE_MADVISE=y
+
+# NUMA support (Ryzen chiplet architecture)
+CONFIG_NUMA=y
+CONFIG_AMD_NUMA=y
+CONFIG_X86_64_ACPI_NUMA=y
+
+# =============================================================
+# CPU & Platform - AMD Ryzen/EPYC
+# =============================================================
+CONFIG_X86_X2APIC=y
+CONFIG_CPU_FREQ_GOV_SCHEDUTIL=y
+CONFIG_CPU_FREQ_GOV_PERFORMANCE=y
+CONFIG_X86_AMD_PSTATE=y
+CONFIG_X86_AMD_PSTATE_DEFAULT_MODE=3
+
+# =============================================================
+# Virtualization - KVM & IOMMU
+# =============================================================
+CONFIG_KVM=y
+CONFIG_KVM_AMD=y
+CONFIG_KVM_AMD_SEV=y
+CONFIG_AMD_IOMMU=y
+CONFIG_AMD_IOMMU_V2=y
+CONFIG_IOMMU_DEFAULT_DMA_STRICT=y
+CONFIG_IRQ_REMAP=y
+CONFIG_VFIO=y
+CONFIG_VFIO_PCI=y
+CONFIG_VFIO_IOMMU_TYPE1=y
+
+# =============================================================
+# Kernel Hardening & Self Protection
+# =============================================================
+CONFIG_STRICT_KERNEL_RWX=y
+CONFIG_STRICT_MODULE_RWX=y
+CONFIG_RANDOMIZE_BASE=y
+CONFIG_STACKPROTECTOR_STRONG=y
+CONFIG_VMAP_STACK=y
+CONFIG_SLAB_FREELIST_RANDOM=y
+CONFIG_SLAB_FREELIST_HARDENED=y
+CONFIG_HARDENED_USERCOPY=y
+CONFIG_FORTIFY_SOURCE=y
+CONFIG_BPF_UNPRIV_DEFAULT_OFF=y
+CONFIG_SECURITY_LANDLOCK=y
+CONFIG_SECURITY_YAMA=y
+
+# =============================================================
+# Module Signing
+# =============================================================
+CONFIG_MODULE_SIG=y
+CONFIG_MODULE_SIG_ALL=y
+CONFIG_MODULE_SIG_FORCE=n
+
+# =============================================================
+# Networking - High Performance
+# =============================================================
+CONFIG_XDP_SOCKETS=y
+CONFIG_NET_SCH_FQ_CODEL=y
+CONFIG_TCP_CONG_BBR=y
+CONFIG_DEFAULT_BBR=y
+
+# =============================================================
+# Storage - NVMe & ZFS Optimized
+# =============================================================
+CONFIG_BLK_DEV_NVME=y
+CONFIG_NVME_MULTIPATH=y
+CONFIG_BLK_DEV_ZONED=y
+CONFIG_MQ_IOSCHED_KYBER=y
+CONFIG_MQ_IOSCHED_BFQ=y
