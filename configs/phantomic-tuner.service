@@ -1,0 +1,11 @@
+[Unit]
+Description=Phantomic Rev3 Dynamic Architecture & Memory Overcommit Tuner
+After=network.target local-fs.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/phantomic-tuner --mode overcommit
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target

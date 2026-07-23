@@ -1,7 +1,7 @@
 #!/bin/bash
 # =============================================================================
-# PVE Custom Kernel Auto-Builder & Updater v1.0
-# Designed for AMD Ryzen 9 9950X - Phantomic Host
+# PVE Custom Kernel Auto-Builder & Updater v3.0 (Phantomic Rev3 Universal)
+# Universal Builder for AMD Zen 1-5, Intel Haswell+, Baremetal & VM Guest
 # =============================================================================
 
 set -euo pipefail
@@ -11,11 +11,12 @@ BASE_DIR="/usr/src/pve-custom-kernel"
 SRC_DIR="${BASE_DIR}/source"
 PATCH_DIR="${BASE_DIR}/patches"
 CONFIG_EXTRA="${BASE_DIR}/config.extra"
+PROFILES_DIR="${BASE_DIR}/profiles"
 LOG_FILE="/var/log/pve-custom-kernel-build.log"
 
 # Log helpers
 log() {
-    local msg="[$(date +'%Y-%m-%d %H:%M:%S')] PVE-Kernel-Builder: $1"
+    local msg="[$(date +'%Y-%m-%d %H:%M:%S')] PVE-Kernel-Builder-Rev3: $1"
     echo "$msg" >> "$LOG_FILE"
     echo "$msg"
     logger -t pve-kernel-builder "$1"
@@ -27,16 +28,24 @@ error() {
 }
 
 # Prerequisites
-mkdir -p "$BASE_DIR" "$PATCH_DIR"
+mkdir -p "$BASE_DIR" "$PATCH_DIR" "$PROFILES_DIR"
 touch "$LOG_FILE"
 
-log "Starting PVE Custom Kernel builder checks..."
+log "Starting PVE Custom Kernel Rev3 Universal builder checks..."
 
-# Check if build-essential and git are installed
-dpkg -s build-essential git >/dev/null 2>&1 || {
+# Check if build-essential, git, and python3 are installed
+dpkg -s build-essential git python3 >/dev/null 2>&1 || {
     log "Installing baseline build dependencies..."
-    apt-get update && apt-get install -y build-essential git debhelper devscripts equivs || error "Failed to install baseline dependencies"
+    apt-get update && apt-get install -y build-essential git debhelper devscripts equivs python3 zram-tools || error "Failed to install baseline dependencies"
 }
+
+# Sync config.extra & profiles to build base
+if [ -f "/root/customkernel/config.extra" ]; then
+    cp "/root/customkernel/config.extra" "$CONFIG_EXTRA"
+fi
+if [ -d "/root/customkernel/configs/profiles" ]; then
+    cp -r /root/customkernel/configs/profiles/* "$PROFILES_DIR/"
+fi
 
 # Clone or Update Source
 if [ ! -d "$SRC_DIR/.git" ]; then
@@ -65,7 +74,7 @@ make submodule || {
     git submodule update --init --recursive || error "Failed to initialize submodules"
 }
 
-# Apply Patches
+# Apply Custom Patches if available
 if [ -d "$PATCH_DIR" ] && [ "$(ls -A "$PATCH_DIR")" ]; then
     log "Applying custom patches..."
     for patchfile in $(ls "$PATCH_DIR"/*.patch | sort); do
@@ -82,7 +91,7 @@ log "Injecting SKIPABI=1 and KREL_EXTRA into root Makefile..."
 sed -i 's/^SKIPABI=0/SKIPABI=1/' Makefile
 sed -i '/echo "KERNEL_MAJMIN=\$(KERNEL_MAJMIN)"/a \\techo "SKIPABI=1" >> \$(BUILD_DIR)\/debian\/rules.d\/env.mk' Makefile
 sed -i 's/^\([[:space:]]*\)lintian/\1#lintian/' Makefile
-sed -i 's/^KREL_EXTRA=.*$/KREL_EXTRA=-phantomic-rev2/' Makefile
+sed -i 's/^KREL_EXTRA=.*$/KREL_EXTRA=-phantomic-rev3-universal/' Makefile
 
 log "Preparing Proxmox build directory (make build-dir-fresh)..."
 make build-dir-fresh || error "Failed to prepare build directory"
@@ -102,10 +111,10 @@ fi
 
 # Determine Version Info
 LATEST_VERSION=$(dpkg-parsechangelog -S Version)
-log "Target version to build: ${LATEST_VERSION}-phantomic-rev2"
+log "Target version to build: ${LATEST_VERSION}-phantomic-rev3-universal"
 
-# Build the Debian Packages (Running with normal CPU priority for maximum speed)
-log "Compiling Custom PVE Kernel (using maximum CPU cores)..."
+# Build the Debian Packages
+log "Compiling Custom PVE Kernel Rev3 Universal (using maximum CPU cores)..."
 if SKIPABI=1 make deb; then
     log "✅ Compilation completed successfully!"
 else
@@ -114,8 +123,24 @@ fi
 
 # Install Compiled Packages
 log "Installing newly compiled PVE Custom Kernel packages..."
-# Find built deb packages in the source folder
 dpkg -i "${SRC_DIR}"/*.deb || error "Failed to install compiled deb packages"
+
+# Setup Phantomic Tuner Service & Profiles
+log "Deploying Phantomic Rev3 Dynamic Tuner Engine..."
+mkdir -p /etc/phantomic/profiles
+if [ -d "/root/customkernel/configs/profiles" ]; then
+    cp -r /root/customkernel/configs/profiles/* /etc/phantomic/profiles/
+fi
+if [ -f "/root/customkernel/configs/phantomic-tuner.py" ]; then
+    cp /root/customkernel/configs/phantomic-tuner.py /usr/local/bin/phantomic-tuner
+    chmod +x /usr/local/bin/phantomic-tuner
+fi
+if [ -f "/root/customkernel/configs/phantomic-tuner.service" ]; then
+    cp /root/customkernel/configs/phantomic-tuner.service /etc/systemd/system/
+    systemctl daemon-reload || true
+    systemctl enable phantomic-tuner || true
+    systemctl start phantomic-tuner || true
+fi
 
 # Refresh Bootloader
 log "Refreshing bootloader configurations..."
@@ -125,4 +150,4 @@ else
     update-grub || log "Warning: update-grub returned warning status"
 fi
 
-log "🎉 PVE Custom Kernel (${LATEST_VERSION}-phantomic-secure) successfully built, installed, and ready! Please reboot at your scheduled maintenance time."
+log "🎉 PVE Custom Kernel (${LATEST_VERSION}-phantomic-rev3-universal) successfully built, installed, and active! Please reboot at your scheduled maintenance time."

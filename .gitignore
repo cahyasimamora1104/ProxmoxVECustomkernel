@@ -1,4 +1,5 @@
 *.deb
 source/
+src/
 linux-headers-*/
 pve-custom-kernel/

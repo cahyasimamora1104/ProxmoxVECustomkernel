@@ -1,54 +1,106 @@
-# --- PVE Phantomic Kernel Config - Baremetal Edition ---
-# Optimized for AMD Ryzen 9 9950X (Zen 5) bare metal Proxmox host
+# --- PVE Phantomic Kernel Config - Rev3 Universal Edition ---
+# Universal Kernel for AMD Zen 1-5, Intel Haswell+, Baremetal Host & Virtual Guests
 
 # =============================================================
-# Scheduler & Timer - Baremetal Optimized
+# CPU & Platform - Universal Portability (No march lock)
 # =============================================================
-# 1000Hz timer for lower latency on physical hardware
+CONFIG_GENERIC_CPU=y
+CONFIG_X86_64=y
+CONFIG_CPU_SUP_AMD=y
+CONFIG_CPU_SUP_INTEL=y
+CONFIG_X86_X2APIC=y
+CONFIG_SCHED_MC=y
+CONFIG_SCHED_SMT=y
+
+# AMD Platform & P-State
+CONFIG_X86_AMD_PLATFORM_DEVICE=y
+CONFIG_AMD_PMC=y
+CONFIG_X86_AMD_PSTATE=y
+CONFIG_X86_AMD_PSTATE_DEFAULT_MODE=3
+CONFIG_MICROCODE=y
+CONFIG_MICROCODE_AMD=y
+
+# CPU Governors
+CONFIG_CPU_FREQ_GOV_SCHEDUTIL=y
+CONFIG_CPU_FREQ_GOV_PERFORMANCE=y
+CONFIG_CPU_FREQ_GOV_POWERSAVE=y
+
+# =============================================================
+# Scheduler & Preemption - Responsive Hypervisor
+# =============================================================
 CONFIG_HZ_1000=y
 # CONFIG_HZ_250 is not set
 CONFIG_HZ=1000
-
-# Full preemption for responsive KVM host
 CONFIG_PREEMPT=y
 CONFIG_PREEMPT_DYNAMIC=y
 
-# Full tickless system support for high performance virtualized cores
-CONFIG_NO_HZ_FULL=y
+# Dynamic Tickless (NO_HZ_IDLE by default, NO_HZ_FULL optional via profile)
 CONFIG_NO_HZ_IDLE=y
 CONFIG_NO_HZ=y
 CONFIG_CONTEXT_TRACKING_USER=y
 
 # =============================================================
-# Memory Management
+# Memory Management & Overcommit (MGLRU, ZRAM, KSM, PSI)
 # =============================================================
+CONFIG_SWAP=y
+CONFIG_ZRAM=y
+CONFIG_ZRAM_DEF_COMP_LZ4=y
+CONFIG_ZRAM_WRITEBACK=y
+CONFIG_ZSMALLOC=y
+CONFIG_ZSWAP=y
 CONFIG_LRU_GEN=y
 CONFIG_LRU_GEN_ENABLED=y
+CONFIG_LRU_GEN_WALKS_MMU=y
 CONFIG_TRANSPARENT_HUGEPAGE=y
 CONFIG_TRANSPARENT_HUGEPAGE_MADVISE=y
+CONFIG_KSM=y
+CONFIG_COMPACTION=y
+CONFIG_CMA=y
+CONFIG_MEMCG=y
+CONFIG_PSI=y
+CONFIG_PSI_DEFAULT_OFF=n
+CONFIG_OOM_KILLER=y
 
-# NUMA support (Ryzen chiplet architecture)
+# NUMA support
 CONFIG_NUMA=y
 CONFIG_AMD_NUMA=y
 CONFIG_X86_64_ACPI_NUMA=y
 
 # =============================================================
-# CPU & Platform - AMD Ryzen/EPYC
+# Virtualization Support (KVM, VirtIO, VMware, Hyper-V)
 # =============================================================
-CONFIG_X86_X2APIC=y
-CONFIG_CPU_FREQ_GOV_SCHEDUTIL=y
-CONFIG_CPU_FREQ_GOV_PERFORMANCE=y
-CONFIG_X86_AMD_PSTATE=y
-CONFIG_X86_AMD_PSTATE_DEFAULT_MODE=3
-
-# =============================================================
-# Virtualization - KVM & IOMMU
-# =============================================================
+CONFIG_VIRTUALIZATION=y
+CONFIG_PARAVIRT=y
+CONFIG_HYPERVISOR_GUEST=y
 CONFIG_KVM=y
 CONFIG_KVM_AMD=y
 CONFIG_KVM_AMD_SEV=y
+CONFIG_KVM_INTEL=y
+
+# VirtIO Guest Support (VDS/KVM)
+CONFIG_VIRTIO=y
+CONFIG_VIRTIO_PCI=y
+CONFIG_VIRTIO_NET=y
+CONFIG_VIRTIO_BLK=y
+CONFIG_SCSI_VIRTIO=y
+CONFIG_VIRTIO_BALLOON=y
+CONFIG_BALLOON_COMPACTION=y
+CONFIG_MEMORY_BALLOON=y
+CONFIG_VIRTIO_CONSOLE=y
+CONFIG_VIRTIO_FS=y
+
+# VMware & Hyper-V Drivers
+CONFIG_VMWARE_PVSCSI=y
+CONFIG_VMXNET3=y
+CONFIG_HYPERV=y
+CONFIG_HYPERV_NET=y
+CONFIG_HYPERV_STORAGE=y
+CONFIG_HYPERV_BALLOON=y
+
+# IOMMU & VFIO Passthrough
 CONFIG_AMD_IOMMU=y
 CONFIG_AMD_IOMMU_V2=y
+CONFIG_INTEL_IOMMU=y
 CONFIG_IOMMU_DEFAULT_DMA_STRICT=y
 CONFIG_IRQ_REMAP=y
 CONFIG_VFIO=y
@@ -79,15 +131,16 @@ CONFIG_MODULE_SIG_ALL=y
 CONFIG_MODULE_SIG_FORCE=n
 
 # =============================================================
-# Networking - High Performance
+# Networking - High Throughput & BBR
 # =============================================================
 CONFIG_XDP_SOCKETS=y
+CONFIG_NET_SCH_FQ=y
 CONFIG_NET_SCH_FQ_CODEL=y
 CONFIG_TCP_CONG_BBR=y
 CONFIG_DEFAULT_BBR=y
 
 # =============================================================
-# Storage - NVMe & ZFS Optimized
+# Storage - NVMe, ZFS, & I/O Schedulers
 # =============================================================
 CONFIG_BLK_DEV_NVME=y
 CONFIG_NVME_MULTIPATH=y
