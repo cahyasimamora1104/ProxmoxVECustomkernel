@@ -140,6 +140,11 @@ GRUB_CMDLINE_LINUX=""
 GRUB_DISABLE_OS_PROBER=true
 GRUBEOF
 
+    if command -v proxmox-boot-tool &>/dev/null; then
+        log "Pinning kernel ${KERNEL_FULL} via proxmox-boot-tool..."
+        proxmox-boot-tool kernel pin "${KERNEL_FULL}" || warn "proxmox-boot-tool pin had warnings"
+    fi
+
     if command -v proxmox-boot-tool &>/dev/null && [[ -f /etc/kernel/proxmox-boot-uuids ]]; then
         log "Using proxmox-boot-tool to refresh boot config..."
         proxmox-boot-tool refresh || warn "proxmox-boot-tool refresh had warnings"
