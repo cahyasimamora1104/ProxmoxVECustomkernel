@@ -176,7 +176,11 @@ remote_deploy() {
     log "Deploying Rev3 Universal to remote host: ${target_user}@${target_host}"
 
     ssh "${target_user}@${target_host}" "mkdir -p /tmp/phantomic-deploy/configs"
-    scp -r "${SCRIPT_DIR}/"* "${target_user}@${target_host}:/tmp/phantomic-deploy/"
+    
+    log "Transferring .deb packages and scripts (skipping large source directories)..."
+    scp "${SCRIPT_DIR}/"*.deb "${SCRIPT_DIR}/deploy-baremetal.sh" "${target_user}@${target_host}:/tmp/phantomic-deploy/"
+    scp -r "${SCRIPT_DIR}/configs/"* "${target_user}@${target_host}:/tmp/phantomic-deploy/configs/"
+
     ssh "${target_user}@${target_host}" "chmod +x /tmp/phantomic-deploy/deploy-baremetal.sh && /tmp/phantomic-deploy/deploy-baremetal.sh --local"
 
     success "Remote deployment completed!"
