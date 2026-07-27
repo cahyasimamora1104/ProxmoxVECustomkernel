@@ -1,5 +1,6 @@
-# --- PVE Phantomic Kernel Config - Rev3 Universal Edition ---
+# --- PVE Phantomic Kernel Config - Rev4 Experimental Edition ---
 # Universal Kernel for AMD Zen 1-5, Intel Haswell+, Baremetal Host & Virtual Guests
+# Target Balance: 65% Throughput / 35% Latency
 
 # =============================================================
 # CPU & Platform - Universal Portability (No march lock)
@@ -9,8 +10,9 @@ CONFIG_X86_64=y
 CONFIG_CPU_SUP_AMD=y
 CONFIG_CPU_SUP_INTEL=y
 CONFIG_X86_X2APIC=y
-CONFIG_SCHED_MC=y
 CONFIG_SCHED_SMT=y
+CONFIG_SCHED_MC=y
+CONFIG_SCHED_AUTOGROUP=y
 
 # AMD Platform & P-State
 CONFIG_X86_AMD_PLATFORM_DEVICE=y
@@ -26,7 +28,7 @@ CONFIG_CPU_FREQ_GOV_PERFORMANCE=y
 CONFIG_CPU_FREQ_GOV_POWERSAVE=y
 
 # =============================================================
-# Scheduler & Preemption - Responsive Hypervisor
+# Scheduler & Preemption - Responsive Hypervisor & Throughput Balance
 # =============================================================
 CONFIG_HZ_1000=y
 # CONFIG_HZ_250 is not set
@@ -34,7 +36,7 @@ CONFIG_HZ=1000
 CONFIG_PREEMPT=y
 CONFIG_PREEMPT_DYNAMIC=y
 
-# Dynamic Tickless (NO_HZ_IDLE by default, NO_HZ_FULL optional via profile)
+# Dynamic Tickless (NO_HZ_IDLE by default)
 CONFIG_NO_HZ_IDLE=y
 CONFIG_NO_HZ=y
 CONFIG_CONTEXT_TRACKING_USER=y
@@ -60,6 +62,9 @@ CONFIG_MEMCG=y
 CONFIG_PSI=y
 CONFIG_PSI_DEFAULT_OFF=n
 CONFIG_OOM_KILLER=y
+
+# RCU Policy - Standard RCU for Throughput
+CONFIG_RCU_LAZY=n
 
 # NUMA support
 CONFIG_NUMA=y
@@ -106,6 +111,16 @@ CONFIG_IRQ_REMAP=y
 CONFIG_VFIO=y
 CONFIG_VFIO_PCI=y
 CONFIG_VFIO_IOMMU_TYPE1=y
+
+# =============================================================
+# Debug & Tracing Audit - Minimize Multi-core Overhead
+# =============================================================
+CONFIG_SCHED_DEBUG=n
+CONFIG_SCHED_INFO=n
+CONFIG_SLUB_DEBUG=n
+CONFIG_PROVE_LOCKING=n
+CONFIG_LOCK_STAT=n
+CONFIG_DEBUG_PREEMPT=n
 
 # =============================================================
 # Kernel Hardening & Self Protection

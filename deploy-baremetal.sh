@@ -8,7 +8,7 @@ set -euo pipefail
 
 # --- Configuration ---
 KERNEL_VERSION="7.0.14-5"
-KERNEL_FLAVOR="phantomic-rev3-universal"
+KERNEL_FLAVOR="phantomic-rev4-experimental"
 KERNEL_FULL="${KERNEL_VERSION}-${KERNEL_FLAVOR}-pve"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PKG_DIR="${SCRIPT_DIR}"
