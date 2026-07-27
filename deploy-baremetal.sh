@@ -1,20 +1,17 @@
 #!/bin/bash
 # =============================================================================
-# Phantomic Custom Kernel - Universal Baremetal & Guest Deployment Script v3.0
+# Phantomic Custom Kernel - Universal Baremetal & Guest Deployment Script v4.0
 # Target: AMD Zen 1-5, Intel Haswell+, Proxmox Host, Baremetal & VM Guest
 # =============================================================================
 
 set -euo pipefail
 
 # --- Configuration ---
-KERNEL_VERSION="7.0.14-5"
-KERNEL_FLAVOR="phantomic-rev4-experimental"
-KERNEL_FULL="${KERNEL_VERSION}-${KERNEL_FLAVOR}-pve"
+KERNEL_FLAVOR="phantomic-rev4-global"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PKG_DIR="${SCRIPT_DIR}"
 LOG_FILE="/var/log/phantomic-deploy.log"
 
-# Colors
 RED='\033[0;31m'
 GREEN='\033[0;32m'
 YELLOW='\033[1;33m'
@@ -50,48 +47,36 @@ error() {
 
 # --- Pre-flight Checks ---
 preflight() {
-    log "Running pre-flight checks for Phantomic Rev3 Universal..."
+    log "Running pre-flight checks..."
 
-    # Must be root
     [[ $EUID -eq 0 ]] || error "This script must be run as root"
-
-    # Check architecture
     [[ "$(dpkg --print-architecture)" == "amd64" ]] || error "Only amd64 architecture is supported"
 
-    # Check disk space (need ~500MB free for kernel install)
     local avail_mb
     avail_mb=$(df -m /boot | tail -1 | awk '{print $4}')
     [[ $avail_mb -gt 500 ]] || error "Not enough space on /boot (need 500MB+, have ${avail_mb}MB)"
-
-    # Find matching .deb packages
-    local kernel_deb
-    local headers_deb
-    kernel_deb=$(find "${PKG_DIR}" -maxdepth 1 -name "proxmox-kernel-${KERNEL_VERSION}*${KERNEL_FLAVOR}*.deb" 2>/dev/null | head -n 1)
-    headers_deb=$(find "${PKG_DIR}" -maxdepth 1 -name "proxmox-headers-${KERNEL_VERSION}*${KERNEL_FLAVOR}*.deb" 2>/dev/null | head -n 1)
-
-    if [[ -z "$kernel_deb" || -z "$headers_deb" ]]; then
-        warn "Package files with exact flavor ${KERNEL_FLAVOR} not found in root, searching source build directory..."
-        kernel_deb=$(find /usr/src/pve-custom-kernel/source/ -name "proxmox-kernel-*.deb" 2>/dev/null | head -n 1 || true)
-        headers_deb=$(find /usr/src/pve-custom-kernel/source/ -name "proxmox-headers-*.deb" 2>/dev/null | head -n 1 || true)
-    fi
 
     success "Pre-flight checks passed"
 }
 
 # --- Install Kernel Packages ---
 install_kernel() {
-    log "Installing Phantomic Rev3 Universal custom kernel packages..."
+    log "Installing Phantomic custom kernel packages..."
 
-    local kernel_deb
-    local headers_deb
-    kernel_deb=$(find "${PKG_DIR}" -maxdepth 1 -name "proxmox-kernel-${KERNEL_VERSION}*${KERNEL_FLAVOR}*.deb" 2>/dev/null | head -n 1)
-    headers_deb=$(find "${PKG_DIR}" -maxdepth 1 -name "proxmox-headers-${KERNEL_VERSION}*${KERNEL_FLAVOR}*.deb" 2>/dev/null | head -n 1)
+    local pkgs
+    pkgs=$(find "${PKG_DIR}" -maxdepth 1 -name "proxmox-kernel-*${KERNEL_FLAVOR}*.deb" -o -name "proxmox-headers-*${KERNEL_FLAVOR}*.deb" 2>/dev/null | grep -v 'dbgsym' || true)
 
-    if [[ -n "$kernel_deb" && -n "$headers_deb" ]]; then
-        dpkg -i "$kernel_deb" "$headers_deb" || error "Failed to install kernel/headers packages"
+    if [[ -z "$pkgs" ]]; then
+        pkgs=$(find "${PKG_DIR}" -maxdepth 1 -name "proxmox-kernel-*.deb" -o -name "proxmox-headers-*.deb" 2>/dev/null | grep -v 'dbgsym' | grep -E 'rev4-experimental|rev3-universal' || true)
+    fi
+
+    if [[ -n "$pkgs" ]]; then
+        log "Found packages to install:"
+        echo "$pkgs"
+        dpkg -i $pkgs || error "Failed to install kernel/headers packages"
         success "Kernel packages installed successfully"
     else
-        warn "Kernel .deb packages not found locally in ${PKG_DIR}. (Run update-pve-custom-kernel.sh first to build packages)"
+        error "Kernel .deb packages for flavor ${KERNEL_FLAVOR} not found in ${PKG_DIR}!"
     fi
 }
 
@@ -120,7 +105,7 @@ deploy_tuner() {
     fi
 }
 
-# --- Configure GRUB ---
+# --- Configure GRUB & Pin Kernel ---
 configure_grub() {
     log "Configuring GRUB bootloader..."
 
@@ -130,7 +115,7 @@ configure_grub() {
     fi
 
     cat > /etc/default/grub << GRUBEOF
-# Proxmox VE - Phantomic Rev3 Universal Custom Kernel GRUB Config
+# Proxmox VE - Phantomic Custom Kernel GRUB Config
 # Generated: $(date)
 
 GRUB_TIMEOUT=5
@@ -140,9 +125,17 @@ GRUB_CMDLINE_LINUX=""
 GRUB_DISABLE_OS_PROBER=true
 GRUBEOF
 
-    if command -v proxmox-boot-tool &>/dev/null; then
-        log "Pinning kernel ${KERNEL_FULL} via proxmox-boot-tool..."
-        proxmox-boot-tool kernel pin "${KERNEL_FULL}" || warn "proxmox-boot-tool pin had warnings"
+    # Detect installed phantomic kernel image in /boot for pinning
+    local target_kver
+    target_kver=$(ls -1 /boot/vmlinuz-*${KERNEL_FLAVOR}* 2>/dev/null | head -n 1 | sed 's|/boot/vmlinuz-||' || true)
+
+    if [[ -z "$target_kver" ]]; then
+        target_kver=$(ls -1 /boot/vmlinuz-*phantomic* 2>/dev/null | head -n 1 | sed 's|/boot/vmlinuz-||' || true)
+    fi
+
+    if [[ -n "$target_kver" ]] && command -v proxmox-boot-tool &>/dev/null; then
+        log "Pinning kernel ${target_kver} via proxmox-boot-tool..."
+        proxmox-boot-tool kernel pin "${target_kver}" || warn "proxmox-boot-tool pin had warnings"
     fi
 
     if command -v proxmox-boot-tool &>/dev/null && [[ -f /etc/kernel/proxmox-boot-uuids ]]; then
@@ -153,7 +146,7 @@ GRUBEOF
         update-grub || warn "update-grub had warnings"
     fi
 
-    success "GRUB configured for Rev3 Universal"
+    success "GRUB configured for kernel ${target_kver:-default}"
 }
 
 # --- Verification ---
@@ -168,23 +161,7 @@ verify_install() {
     success "Verification check completed!"
 }
 
-# --- Remote Deploy ---
-remote_deploy() {
-    local target_host="$1"
-    local target_user="${2:-root}"
 
-    log "Deploying Rev3 Universal to remote host: ${target_user}@${target_host}"
-
-    ssh "${target_user}@${target_host}" "mkdir -p /tmp/phantomic-deploy/configs"
-    
-    log "Transferring .deb packages and scripts (skipping large source directories)..."
-    scp "${SCRIPT_DIR}/"*.deb "${SCRIPT_DIR}/deploy-baremetal.sh" "${target_user}@${target_host}:/tmp/phantomic-deploy/"
-    scp -r "${SCRIPT_DIR}/configs/"* "${target_user}@${target_host}:/tmp/phantomic-deploy/configs/"
-
-    ssh "${target_user}@${target_host}" "chmod +x /tmp/phantomic-deploy/deploy-baremetal.sh && /tmp/phantomic-deploy/deploy-baremetal.sh --local"
-
-    success "Remote deployment completed!"
-}
 
 # --- Main ---
 main() {
@@ -193,7 +170,7 @@ main() {
 
     echo -e "${CYAN}"
     echo "╔══════════════════════════════════════════════════════╗"
-    echo "║ 🚀 Phantomic Custom Kernel Rev3 Universal Deployer   ║"
+    echo "║ 🚀 Phantomic Custom Kernel Deployer                  ║"
     echo "║ Target: AMD Zen 1-5, Intel, Baremetal & VM Guests   ║"
     echo "╚══════════════════════════════════════════════════════╝"
     echo -e "${NC}"

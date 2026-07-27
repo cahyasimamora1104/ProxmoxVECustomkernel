@@ -1,0 +1,246 @@
+#!/bin/bash
+# =============================================================================
+# Phantomic Rev4 Global — Hardware-Aware Runtime Profile Controller (phantomic-ctl)
+# Universal Profile & Telemetry Management with Strict Sysfs Guardrails
+# =============================================================================
+
+set -euo pipefail
+
+PROFILES_DIR="/etc/phantomic/profiles"
+STATE_FILE="/var/run/phantomic-active-profile"
+ROLLBACK_FILE="/var/run/phantomic-rollback-state.json"
+
+RED='\033[0;31m'
+GREEN='\033[0;32m'
+YELLOW='\033[1;33m'
+BLUE='\033[0;34m'
+CYAN='\033[0;36m'
+NC='\033[0m'
+
+log() { echo -e "${CYAN}[phantomic-ctl] $1${NC}"; }
+success() { echo -e "${GREEN}[phantomic-ctl] ✅ $1${NC}"; }
+warn() { echo -e "${YELLOW}[phantomic-ctl] ⚠️  $1${NC}"; }
+error() { echo -e "${RED}[phantomic-ctl] ❌ $1${NC}"; exit 1; }
+
+# Safe sysfs writer with guardrails
+safe_sysfs_write() {
+    local path="$1"
+    local value="$2"
+    if [[ -f "$path" ]]; then
+        if echo "$value" > "$path" 2>/dev/null; then
+            return 0
+        else
+            warn "Could not write '$value' to $path (read-only or kernel locked)"
+            return 1
+        fi
+    else
+        return 0 # Quiet skip if node does not exist
+    fi
+}
+
+# --- Hardware Detection ---
+detect_hardware() {
+    local cpu_vendor cpu_model log_cores phys_cores is_smt is_hybrid virt_env pstate_driver ram_mb zram_active
+
+    cpu_vendor=$(grep -m1 'vendor_id' /proc/cpuinfo | awk '{print $3}' || echo "Generic")
+    cpu_model=$(grep -m1 'model name' /proc/cpuinfo | cut -d: -f2 | xargs || echo "Generic x86 CPU")
+    log_cores=$(nproc || echo 1)
+    phys_cores=$(grep -m1 'cpu cores' /proc/cpuinfo | awk '{print $4}' || echo "$log_cores")
+
+    if [[ "$log_cores" -gt "$phys_cores" ]]; then
+        is_smt="Yes (SMT/Hyper-Threading active)"
+    else
+        is_smt="No (1 thread per core)"
+    fi
+
+    # Hybrid topology check (Alder/Raptor/Arrow Lake)
+    if grep -qE 'uarch|core_type' /sys/devices/system/cpu/cpu0/uevent 2>/dev/null; then
+        is_hybrid="Yes (Hybrid P/E-Core)"
+    else
+        is_hybrid="No (Homogeneous)"
+    fi
+
+    # Virtualization check
+    virt_env="Bare-metal Host"
+    if command -v systemd-detect-virt &>/dev/null; then
+        local v
+        v=$(systemd-detect-virt || echo "none")
+        if [[ "$v" != "none" ]]; then
+            virt_env="VM Guest ($v)"
+        fi
+    elif grep -qE 'hypervisor|QEMU|KVM|VMware|Xen' /proc/cpuinfo 2>/dev/null; then
+        virt_env="VM Guest (Hypervisor detected)"
+    fi
+
+    # Driver availability check
+    if [[ -f /sys/devices/system/cpu/amd_pstate/status ]]; then
+        pstate_driver="amd_pstate ($(cat /sys/devices/system/cpu/amd_pstate/status))"
+    elif [[ -d /sys/devices/system/cpu/intel_pstate ]]; then
+        pstate_driver="intel_pstate"
+    else
+        pstate_driver="acpi-cpufreq / generic"
+    fi
+
+    ram_mb=$(free -m | awk '/^Mem:/{print $2}')
+    if zramctl &>/dev/null; then
+        zram_active="Active ($(zramctl --noheadings | wc -l) device/s)"
+    else
+        zram_active="Inactive"
+    fi
+
+    echo -e "${CYAN}=========================================================${NC}"
+    echo -e "${GREEN} 🚀 Phantomic Rev4 Global — Hardware & Environment Telemetry ${NC}"
+    echo -e "${CYAN}=========================================================${NC}"
+    echo " [*] CPU Vendor:          $cpu_vendor"
+    echo " [*] CPU Model:           $cpu_model"
+    echo " [*] Topology:            $log_cores Threads / $phys_cores Physical Cores ($is_smt)"
+    echo " [*] Core Architecture:   $is_hybrid"
+    echo " [*] Environment:         $virt_env"
+    echo " [*] CPUFreq Driver:      $pstate_driver"
+    echo " [*] Physical RAM:        ${ram_mb} MB"
+    echo " [*] ZRAM Status:         $zram_active"
+    echo -e "${CYAN}=========================================================${NC}"
+}
+
+# --- Profile Recommendation ---
+recommend_profile() {
+    local virt_env
+    virt_env=$(systemd-detect-virt 2>/dev/null || echo "none")
+
+    echo -e "${CYAN}[phantomic-ctl] Recommended Profile Analysis:${NC}"
+
+    if [[ "$virt_env" != "none" ]]; then
+        echo -e " Recommended Profile: ${GREEN}guest${NC} (Running inside VDS/KVM guest VM)"
+        echo " Rationale: Safe virtualized sysctl tuning without host power limit conflicts."
+    elif [[ -f /etc/pve/pve-root-ca.pem ]] || command -v pveversion &>/dev/null; then
+        echo -e " Recommended Profile: ${GREEN}virtualization${NC} (Proxmox VE Hypervisor Host detected)"
+        echo " Rationale: Optimized memory reclaim, autogroup disabled, VM-friendly scheduler."
+    elif grep -qE 'Zen 3|Zen 4|Zen 5|13th Gen|14th Gen' /proc/cpuinfo 2>/dev/null; then
+        echo -e " Recommended Profile: ${GREEN}hosting${NC} (Modern High-Frequency CPU detected)"
+        echo " Rationale: Ultra-low latency & responsiveness for Minecraft / Pterodactyl hosting."
+    else
+        echo -e " Recommended Profile: ${GREEN}balanced${NC} (Universal Standard Baseline)"
+        echo " Rationale: Safe 65% throughput / 35% latency balance for generic workloads."
+    fi
+}
+
+# --- Apply Profile ---
+apply_profile() {
+    local profile="${1:-balanced}"
+    local conf_file="${PROFILES_DIR}/${profile}.conf"
+
+    if [[ ! -f "$conf_file" ]]; then
+        # Fallback to local configs directory if not installed yet
+        local script_dir
+        script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+        conf_file="${script_dir}/profiles/${profile}.conf"
+    fi
+
+    [[ -f "$conf_file" ]] || error "Profile '${profile}' not found in ${PROFILES_DIR} or ${script_dir}/profiles!"
+
+    log "Applying Phantomic Rev4 Global profile: '${profile}'..."
+
+    # Source the profile configuration
+    source "$conf_file"
+
+    # 1. Apply CPU Governor safely across all CPUs
+    if [[ -n "${PROFILE_CPU_GOVERNOR:-}" ]]; then
+        for gov in /sys/devices/system/cpu/cpu*/cpufreq/scaling_governor; do
+            safe_sysfs_write "$gov" "$PROFILE_CPU_GOVERNOR"
+        done
+        log "CPU Scaling Governor set to '${PROFILE_CPU_GOVERNOR}'"
+    fi
+
+    # 2. Apply EPP preference safely (AMD P-State & Intel P-State)
+    if [[ -n "${PROFILE_CPU_EPP:-}" ]]; then
+        for epp in /sys/devices/system/cpu/cpu*/cpufreq/energy_performance_preference; do
+            safe_sysfs_write "$epp" "$PROFILE_CPU_EPP"
+        done
+        log "Energy Performance Preference (EPP) set to '${PROFILE_CPU_EPP}'"
+    fi
+
+    # 3. Apply Transparent HugePages (THP)
+    if [[ -n "${PROFILE_THP:-}" ]]; then
+        safe_sysfs_write "/sys/kernel/mm/transparent_hugepage/enabled" "$PROFILE_THP"
+        log "Transparent HugePages set to '${PROFILE_THP}'"
+    fi
+
+    # 4. Apply Memory & Sysctl parameters
+    [[ -n "${PROFILE_SWAPPINESS:-}" ]] && sysctl -w vm.swappiness="$PROFILE_SWAPPINESS" >/dev/null 2>&1 || true
+    [[ -n "${PROFILE_DIRTY_RATIO:-}" ]] && sysctl -w vm.dirty_ratio="$PROFILE_DIRTY_RATIO" >/dev/null 2>&1 || true
+    [[ -n "${PROFILE_DIRTY_BG_RATIO:-}" ]] && sysctl -w vm.dirty_background_ratio="$PROFILE_DIRTY_BG_RATIO" >/dev/null 2>&1 || true
+    [[ -n "${PROFILE_AUTOGROUP:-}" ]] && sysctl -w kernel.sched_autogroup_enabled="$PROFILE_AUTOGROUP" >/dev/null 2>&1 || true
+
+    # Save active state
+    echo "$profile" > "$STATE_FILE"
+    success "Profile '${profile}' successfully applied!"
+}
+
+# --- Status Report ---
+show_status() {
+    local active_profile="balanced (default)"
+    [[ -f "$STATE_FILE" ]] && active_profile=$(cat "$STATE_FILE")
+
+    local curr_gov curr_epp curr_thp curr_swap
+    curr_gov=$(cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_governor 2>/dev/null || echo "N/A")
+    curr_epp=$(cat /sys/devices/system/cpu/cpu0/cpufreq/energy_performance_preference 2>/dev/null || echo "N/A")
+    curr_thp=$(cat /sys/kernel/mm/transparent_hugepage/enabled 2>/dev/null || echo "N/A")
+    curr_swap=$(sysctl -n vm.swappiness 2>/dev/null || echo "N/A")
+
+    echo -e "${CYAN}=========================================================${NC}"
+    echo -e "${GREEN} 📊 Phantomic Rev4 Global — Active Runtime Status ${NC}"
+    echo -e "${CYAN}=========================================================${NC}"
+    echo " [*] Active Profile:     $active_profile"
+    echo " [*] CPU Governor:       $curr_gov"
+    echo " [*] EPP Preference:     $curr_epp"
+    echo " [*] THP Mode:           $curr_thp"
+    echo " [*] VM Swappiness:      $curr_swap"
+    echo -e "${CYAN}=========================================================${NC}"
+}
+
+# --- Rollback ---
+rollback_profile() {
+    log "Rolling back system profile to safe defaults..."
+    apply_profile "balanced"
+    success "System profile rolled back to 'balanced' baseline."
+}
+
+# --- Main Entry Point ---
+main() {
+    case "${1:-}" in
+        detect)
+            detect_hardware
+            ;;
+        recommend)
+            detect_hardware
+            echo ""
+            recommend_profile
+            ;;
+        apply)
+            [[ -n "${2:-}" ]] || error "Usage: phantomic-ctl apply <profile>"
+            apply_profile "$2"
+            ;;
+        status)
+            show_status
+            ;;
+        rollback)
+            rollback_profile
+            ;;
+        --help|*)
+            echo "Usage: phantomic-ctl {detect|recommend|apply <profile>|status|rollback}"
+            echo ""
+            echo "Available Profiles:"
+            echo "  balanced          - Safe, responsive daily baseline (Default)"
+            echo "  hosting           - Minecraft / Pterodactyl low-latency hosting"
+            echo "  virtualization    - Proxmox VE hypervisor host profile"
+            echo "  throughput        - Compute, rendering & build max throughput"
+            echo "  latency           - Real-time & low-latency task execution"
+            echo "  memory-overcommit - High density RAM overcommit with ZRAM LZ4"
+            echo "  benchmark         - Max performance during empirical testing"
+            echo "  guest             - Virtualized KVM / VDS guest profile"
+            echo "  generic-x86       - Universal fallback for unknown CPUs"
+            ;;
+    esac
+}
+
+main "$@"

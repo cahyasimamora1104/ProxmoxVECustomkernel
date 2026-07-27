@@ -1,9 +1,9 @@
-# --- PVE Phantomic Kernel Config - Rev4 Experimental Edition ---
-# Universal Kernel for AMD Zen 1-5, Intel Haswell+, Baremetal Host & Virtual Guests
-# Target Balance: 65% Throughput / 35% Latency
+# --- PVE Phantomic Kernel Config - Rev4 Global Edition ---
+# Universal Kernel Baseline for AMD Zen 1-5, Intel Haswell+, Baremetal Host & Virtual Guests
+# Core Concept: Rev3 Universal Compile-Time Baseline + Hardware-Aware Runtime Controller
 
 # =============================================================
-# CPU & Platform - Universal Portability (No march lock)
+# CPU & Platform - Universal Portability (Generic x86-64 Target)
 # =============================================================
 CONFIG_GENERIC_CPU=y
 CONFIG_X86_64=y
@@ -14,13 +14,14 @@ CONFIG_SCHED_SMT=y
 CONFIG_SCHED_MC=y
 CONFIG_SCHED_AUTOGROUP=y
 
-# AMD Platform & P-State
+# AMD & Intel Platform Drivers
 CONFIG_X86_AMD_PLATFORM_DEVICE=y
 CONFIG_AMD_PMC=y
 CONFIG_X86_AMD_PSTATE=y
 CONFIG_X86_AMD_PSTATE_DEFAULT_MODE=3
 CONFIG_MICROCODE=y
 CONFIG_MICROCODE_AMD=y
+CONFIG_MICROCODE_INTEL=y
 
 # CPU Governors
 CONFIG_CPU_FREQ_GOV_SCHEDUTIL=y
@@ -28,7 +29,7 @@ CONFIG_CPU_FREQ_GOV_PERFORMANCE=y
 CONFIG_CPU_FREQ_GOV_POWERSAVE=y
 
 # =============================================================
-# Scheduler & Preemption - Responsive Hypervisor & Throughput Balance
+# Scheduler & Preemption - Responsive Hypervisor Baseline
 # =============================================================
 CONFIG_HZ_1000=y
 # CONFIG_HZ_250 is not set
@@ -63,7 +64,7 @@ CONFIG_PSI=y
 CONFIG_PSI_DEFAULT_OFF=n
 CONFIG_OOM_KILLER=y
 
-# RCU Policy - Standard RCU for Throughput
+# Standard RCU
 CONFIG_RCU_LAZY=n
 
 # NUMA support
@@ -111,16 +112,6 @@ CONFIG_IRQ_REMAP=y
 CONFIG_VFIO=y
 CONFIG_VFIO_PCI=y
 CONFIG_VFIO_IOMMU_TYPE1=y
-
-# =============================================================
-# Debug & Tracing Audit - Minimize Multi-core Overhead
-# =============================================================
-CONFIG_SCHED_DEBUG=n
-CONFIG_SCHED_INFO=n
-CONFIG_SLUB_DEBUG=n
-CONFIG_PROVE_LOCKING=n
-CONFIG_LOCK_STAT=n
-CONFIG_DEBUG_PREEMPT=n
 
 # =============================================================
 # Kernel Hardening & Self Protection

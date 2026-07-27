@@ -91,7 +91,7 @@ log "Injecting SKIPABI=1 and KREL_EXTRA into root Makefile..."
 sed -i 's/^SKIPABI=0/SKIPABI=1/' Makefile
 sed -i '/echo "KERNEL_MAJMIN=\$(KERNEL_MAJMIN)"/a \\techo "SKIPABI=1" >> \$(BUILD_DIR)\/debian\/rules.d\/env.mk' Makefile
 sed -i 's/^\([[:space:]]*\)lintian/\1#lintian/' Makefile
-sed -i 's/^KREL_EXTRA=.*$/KREL_EXTRA=-phantomic-rev4-experimental/' Makefile
+sed -i 's/^KREL_EXTRA=.*$/KREL_EXTRA=-phantomic-rev4-global/' Makefile
 
 log "Preparing Proxmox build directory (make build-dir-fresh)..."
 make build-dir-fresh || error "Failed to prepare build directory"
