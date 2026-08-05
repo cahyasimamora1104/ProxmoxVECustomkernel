@@ -7,7 +7,7 @@
 set -euo pipefail
 
 # --- Configuration ---
-KERNEL_FLAVOR="phantomic-rev4-global"
+KERNEL_FLAVOR="rev4.1-universal"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PKG_DIR="${SCRIPT_DIR}"
 LOG_FILE="/var/log/phantomic-deploy.log"
@@ -67,7 +67,7 @@ install_kernel() {
     pkgs=$(find "${PKG_DIR}" -maxdepth 1 -name "proxmox-kernel-*${KERNEL_FLAVOR}*.deb" -o -name "proxmox-headers-*${KERNEL_FLAVOR}*.deb" 2>/dev/null | grep -v 'dbgsym' || true)
 
     if [[ -z "$pkgs" ]]; then
-        pkgs=$(find "${PKG_DIR}" -maxdepth 1 -name "proxmox-kernel-*.deb" -o -name "proxmox-headers-*.deb" 2>/dev/null | grep -v 'dbgsym' | grep -E 'rev4-global|rev4-experimental|rev3-universal' || true)
+        pkgs=$(find "${PKG_DIR}" -maxdepth 1 -name "proxmox-kernel-*.deb" -o -name "proxmox-headers-*.deb" 2>/dev/null | grep -v 'dbgsym' | grep -E 'rev4.1-universal|rev4-global|rev4-experimental|rev3-universal' || true)
     fi
 
     if [[ -n "$pkgs" ]]; then
