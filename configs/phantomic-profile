@@ -1,0 +1,341 @@
+#!/usr/bin/env python3
+import os
+import sys
+import shutil
+import subprocess
+import argparse
+import re
+
+PROFILES_DIR = "/etc/phantomic/profiles"
+PROFILE_CONF = "/etc/phantomic/profile.conf"
+STAGED_PROFILE_CONF = "/var/run/phantomic-staged-profile"
+BOOT_CONFIRMED_FILE = "/var/run/phantomic-boot-confirmed"
+STATE_FILE = "/var/run/phantomic-active-profile"
+
+GRUB_DEFAULT_FILE = "/etc/default/grub"
+GRUB_BAK_FILE = "/etc/default/grub.bak"
+PROFILE_BAK_FILE = "/etc/phantomic/profile.conf.bak"
+
+def run_cmd(cmd):
+    try:
+        res = subprocess.run(cmd, shell=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        return res.stdout.strip(), res.returncode
+    except Exception as e:
+        return str(e), 1
+
+def list_profiles():
+    dirs = [PROFILES_DIR, "/root/customkernel/configs/profiles"]
+    profiles = set()
+    for d in dirs:
+        if os.path.exists(d):
+            for f in os.listdir(d):
+                if f.endswith(".conf"):
+                    profiles.add(f[:-5])
+    
+    print("Available Phantomic Profiles:")
+    for p in sorted(profiles):
+        active = ""
+        if get_active_profile() == p:
+            active = " (active)"
+        print(f"  - {p}{active}")
+
+def get_active_profile():
+    if os.path.exists(PROFILE_CONF):
+        try:
+            with open(PROFILE_CONF, "r") as f:
+                for line in f:
+                    if line.strip().startswith("PROFILE="):
+                        return line.strip().split("=", 1)[1].strip()
+        except Exception:
+            pass
+    return "safe-default"
+
+def show_status():
+    # Call tuner status
+    out, _ = run_cmd("/usr/local/bin/phantomic-tuner --status")
+    print(out)
+    
+    # Show boot safety status
+    print("\n=== Boot Safety Manager ===")
+    if os.path.exists(STAGED_PROFILE_CONF):
+        with open(STAGED_PROFILE_CONF, "r") as f:
+            staged = f.read().strip()
+        print(f"Staged Profile:         {staged} (Reboot pending or boot unconfirmed)")
+        if os.path.exists(BOOT_CONFIRMED_FILE):
+            print("Status:                 BOOT CONFIRMED")
+        else:
+            print("Status:                 BOOT UNCONFIRMED (Watchdog active)")
+    else:
+        print("Status:                 Committed and stable")
+
+def recommend_profile():
+    out, _ = run_cmd("/usr/local/bin/phantomic-tuner --detect-only")
+    print(out)
+    
+    # Recommendation logic
+    print("\n=== Phantomic Profile Recommendation ===")
+    virt_env = "baremetal"
+    if "virtio" in out.lower() or "kvm" in out.lower() or "qemu" in out.lower():
+        virt_env = "vds"
+    
+    if os.path.exists("/etc/pve"):
+        print("Recommended Profile:     high-density-hosting (Proxmox host detected)")
+        print("Alternative:             nested-proxmox (if this is a nested PVE VM)")
+    elif virt_env == "vds":
+        print("Recommended Profile:     general-vps (VDS guest environment detected)")
+    else:
+        print("Recommended Profile:     safe-default (Standard default safety baseline)")
+
+def set_profile(profile_name):
+    # Validate profile exists
+    profile_file = f"{PROFILES_DIR}/{profile_name}.conf"
+    alt_file = f"/root/customkernel/configs/profiles/{profile_name}.conf"
+    if not os.path.exists(profile_file) and not os.path.exists(alt_file):
+        print(f"Error: Profile '{profile_name}' does not exist.")
+        sys.exit(1)
+        
+    os.makedirs(os.path.dirname(PROFILE_CONF), exist_ok=True)
+    with open(PROFILE_CONF, "w") as f:
+        f.write(f"PROFILE={profile_name}\n")
+    print(f"Profile identity set to '{profile_name}'. Run 'phantomic-profile apply' to trigger runtime-safe parameters.")
+
+def apply_profile():
+    # Instantly apply runtime-safe parameters of the active profile
+    pname = get_active_profile()
+    print(f"Applying active profile '{pname}'...")
+    
+    # Write to STATE_FILE
+    with open(STATE_FILE, "w") as f:
+        f.write(pname)
+        
+    # Execute tuner apply-safe to apply sysctl rules
+    out, code = run_cmd("/usr/local/bin/phantomic-tuner --apply-safe")
+    print(out)
+    if code != 0:
+        print("Failed to apply profile sysctl configuration.")
+        sys.exit(1)
+        
+    # Restart tuner service to pick up profile change
+    run_cmd("systemctl restart phantomic-tuner")
+    print(f"Active tuner profile applied and service restarted successfully.")
+
+def get_kernel_menuentry(kernel_flavor="phantomic"):
+    # Read grub.cfg to locate the exact entry
+    grub_cfg = "/boot/grub/grub.cfg"
+    if not os.path.exists(grub_cfg):
+        return None
+        
+    entry_pat = re.compile(r"menuentry\s+['\"]([^'\"]+)['\"]")
+    submenu_pat = re.compile(r"submenu\s+['\"]([^'\"]+)['\"]")
+    
+    parent_menu = None
+    target_entry = None
+    
+    with open(grub_cfg, "r") as f:
+        for line in f:
+            sub_m = submenu_pat.search(line)
+            if sub_m:
+                parent_menu = sub_m.group(1)
+            
+            ent_m = entry_pat.search(line)
+            if ent_m:
+                title = ent_m.group(1)
+                if kernel_flavor in title and "recovery" not in title.lower():
+                    target_entry = title
+                    break
+                    
+    if target_entry:
+        if parent_menu:
+            return f"{parent_menu}>{target_entry}"
+        return target_entry
+    return None
+
+def stage_profile(profile_name):
+    # Validate profile exists
+    profile_file = f"{PROFILES_DIR}/{profile_name}.conf"
+    alt_file = f"/root/customkernel/configs/profiles/{profile_name}.conf"
+    if not os.path.exists(profile_file) and not os.path.exists(alt_file):
+        print(f"Error: Profile '{profile_name}' does not exist.")
+        sys.exit(1)
+        
+    print(f"=== Staging profile '{profile_name}' for one-time boot ===")
+    
+    # 1. Backups
+    if os.path.exists(GRUB_DEFAULT_FILE) and not os.path.exists(GRUB_BAK_FILE):
+        shutil.copy(GRUB_DEFAULT_FILE, GRUB_BAK_FILE)
+        print("Backed up GRUB defaults.")
+        
+    if os.path.exists(PROFILE_CONF) and not os.path.exists(PROFILE_BAK_FILE):
+        shutil.copy(PROFILE_CONF, PROFILE_BAK_FILE)
+        print("Backed up profile identity.")
+
+    # 2. Write staged profile configuration
+    with open(STAGED_PROFILE_CONF, "w") as f:
+        f.write(profile_name)
+
+    # Remove BOOT_CONFIRMED_FILE if it exists
+    if os.path.exists(BOOT_CONFIRMED_FILE):
+        os.remove(BOOT_CONFIRMED_FILE)
+
+    # 3. Generate Staged GRUB config
+    # For Level 3 safety: if gaming-vfio, inject isolation/VFIO commands, else standard
+    grub_cmdline = "net.ifnames=0 biosdevname=0 console=ttyS0,115200n8 console=tty0 mitigations=off tsc=reliable clocksource=tsc pcie_aspm=off transparent_hugepage=madvise panic=10"
+    
+    if profile_name == "gaming-vfio":
+        # Stage gaming-vfio custom GRUB line (with iommu & vfio active)
+        grub_cmdline += " amd_iommu=on intel_iommu=on iommu=pt vfio-pci.ids="
+        print("Injected VFIO and IOMMU staging flags for gaming-vfio profile.")
+        
+    # Write default GRUB
+    grub_content = f"""# Phantomic Staged GRUB config
+GRUB_DEFAULT=saved
+GRUB_TIMEOUT=5
+GRUB_DISTRIBUTOR=`( . /etc/os-release && echo ${{NAME}} )`
+GRUB_CMDLINE_LINUX_DEFAULT="{grub_cmdline}"
+GRUB_CMDLINE_LINUX=""
+GRUB_DISABLE_OS_PROBER=true
+"""
+    with open(GRUB_DEFAULT_FILE, "w") as f:
+        f.write(grub_content)
+        
+    print("Updating GRUB configuration (update-grub)...")
+    out, code = run_cmd("update-grub")
+    if code != 0:
+        print(f"Error during update-grub: {out}")
+        rollback_profile()
+        sys.exit(1)
+        
+    # 4. Schedule grub-reboot
+    menu_entry = get_kernel_menuentry("phantomic")
+    if not menu_entry:
+        menu_entry = get_kernel_menuentry("pve")
+        
+    if menu_entry:
+        print(f"Scheduling one-time boot default entry: '{menu_entry}'")
+        out, code = run_cmd(f"grub-reboot '{menu_entry}'")
+        if code != 0:
+            print(f"Failed to set grub-reboot: {out}")
+            rollback_profile()
+            sys.exit(1)
+    else:
+        print("Warning: Could not find specific Phantomic kernel menu entry. Falling back to default entry.")
+
+    print("\n✅ Profile staged successfully!")
+    print("Please reboot the server to test this profile.")
+    print("Note: If the system fails to boot, reboot again manually or wait for the safety manager watchdog to fallback.")
+
+def commit_profile():
+    if not os.path.exists(STAGED_PROFILE_CONF):
+        print("Error: No staged profile found. Run 'phantomic-profile stage <profile>' first.")
+        sys.exit(1)
+        
+    with open(STAGED_PROFILE_CONF, "r") as f:
+        profile_name = f.read().strip()
+        
+    print(f"=== Committing profile '{profile_name}' permanently ===")
+    
+    # Set profile permanently
+    set_profile(profile_name)
+    apply_profile()
+    
+    # Touch BOOT_CONFIRMED_FILE to tell the safety manager watchdog we are OK
+    with open(BOOT_CONFIRMED_FILE, "w") as f:
+        f.write("OK")
+        
+    # Remove backups to finalize
+    if os.path.exists(GRUB_BAK_FILE):
+        os.remove(GRUB_BAK_FILE)
+    if os.path.exists(PROFILE_BAK_FILE):
+        os.remove(PROFILE_BAK_FILE)
+    if os.path.exists(STAGED_PROFILE_CONF):
+        os.remove(STAGED_PROFILE_CONF)
+        
+    print(f"✅ Profile '{profile_name}' successfully committed and stabilized!")
+
+def rollback_profile():
+    print("=== Reverting system to last known stable configurations ===")
+    
+    # Restore profileconf
+    if os.path.exists(PROFILE_BAK_FILE):
+        shutil.copy(PROFILE_BAK_FILE, PROFILE_CONF)
+        os.remove(PROFILE_BAK_FILE)
+        print("Restored profile identity backup.")
+    else:
+        # Revert to safe-default
+        set_profile("safe-default")
+        print("Reverted profile identity to safe-default.")
+
+    # Restore GRUB default
+    if os.path.exists(GRUB_BAK_FILE):
+        shutil.copy(GRUB_BAK_FILE, GRUB_DEFAULT_FILE)
+        os.remove(GRUB_BAK_FILE)
+        print("Restored GRUB configuration backup.")
+    else:
+        # Default fallback GRUB configuration
+        grub_content = """# Phantomic Reverted GRUB config
+GRUB_DEFAULT=saved
+GRUB_TIMEOUT=5
+GRUB_DISTRIBUTOR=`( . /etc/os-release && echo ${NAME} )`
+GRUB_CMDLINE_LINUX_DEFAULT="net.ifnames=0 biosdevname=0 console=ttyS0,115200n8 console=tty0 mitigations=off panic=10"
+GRUB_CMDLINE_LINUX=""
+GRUB_DISABLE_OS_PROBER=true
+"""
+        with open(GRUB_DEFAULT_FILE, "w") as f:
+            f.write(grub_content)
+        print("Wrote default safety GRUB configuration.")
+
+    if os.path.exists(STAGED_PROFILE_CONF):
+        os.remove(STAGED_PROFILE_CONF)
+    if os.path.exists(BOOT_CONFIRMED_FILE):
+        os.remove(BOOT_CONFIRMED_FILE)
+
+    print("Refreshing GRUB configuration (update-grub)...")
+    run_cmd("update-grub")
+    
+    # Apply restored profile safe values
+    apply_profile()
+    
+    print("\n✅ Rollback completed successfully. System is now safe.")
+
+def main():
+    parser = argparse.ArgumentParser(description="Phantomic Rev4.1 Profile Controller CLI")
+    subparsers = parser.add_subparsers(dest="command", help="Command to run")
+    
+    subparsers.add_parser("list", help="List all available profiles")
+    subparsers.add_parser("status", help="Show current profile, tuner state, and telemetry status")
+    subparsers.add_parser("recommend", help="Recommend profile based on system auto-detection")
+    
+    set_parser = subparsers.add_parser("set", help="Set the profile identity")
+    set_parser.add_argument("profile", type=str, help="Name of the profile to select")
+    
+    subparsers.add_parser("apply", help="Apply active profile runtime parameters immediately")
+    
+    stage_parser = subparsers.add_parser("stage", help="Stage a profile for testing on next reboot")
+    stage_parser.add_argument("profile", type=str, help="Name of the profile to stage")
+    
+    subparsers.add_parser("commit", help="Confirm staged boot and make settings permanent")
+    subparsers.add_parser("rollback", help="Manually trigger rollback to last known stable configurations")
+    
+    args = parser.parse_args()
+    
+    if args.command == "list":
+        list_profiles()
+    elif args.command == "status":
+        show_status()
+    elif args.command == "recommend":
+        recommend_profile()
+    elif args.command == "set":
+        set_profile(args.profile)
+    elif args.command == "apply":
+        apply_profile()
+    elif args.command == "stage":
+        stage_profile(args.profile)
+    elif args.command == "commit":
+        commit_profile()
+    elif args.command == "rollback":
+        rollback_profile()
+    else:
+        parser.print_help()
+
+if __name__ == "__main__":
+    main()

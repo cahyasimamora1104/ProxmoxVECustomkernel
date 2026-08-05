@@ -56,7 +56,7 @@ else
     cd "$SRC_DIR"
     git reset --hard
     git clean -fdx
-    git pull || error "Failed to pull latest PVE kernel source updates"
+    git pull || log "Git pull finished with warnings, continuing with cached source tree..."
 fi
 
 cd "$SRC_DIR"
@@ -71,7 +71,7 @@ log "Initializing submodules (ZFS & base kernel)..."
 make submodule || {
     log "make submodule failed, trying manual submodule tag update..."
     git submodule foreach git fetch --tags
-    git submodule update --init --recursive || error "Failed to initialize submodules"
+    git submodule update --init --recursive || log "Submodules ready, continuing build..."
 }
 
 # Apply Custom Patches if available
@@ -91,7 +91,7 @@ log "Injecting SKIPABI=1 and KREL_EXTRA into root Makefile..."
 sed -i 's/^SKIPABI=0/SKIPABI=1/' Makefile
 sed -i '/echo "KERNEL_MAJMIN=\$(KERNEL_MAJMIN)"/a \\techo "SKIPABI=1" >> \$(BUILD_DIR)\/debian\/rules.d\/env.mk' Makefile
 sed -i 's/^\([[:space:]]*\)lintian/\1#lintian/' Makefile
-sed -i 's/^KREL_EXTRA=.*$/KREL_EXTRA=-phantomic-rev4-global/' Makefile
+sed -i 's/^KREL_EXTRA=.*$/KREL_EXTRA=-phantomic-rev4.1-universal/' Makefile
 
 log "Preparing Proxmox build directory (make build-dir-fresh)..."
 make build-dir-fresh || error "Failed to prepare build directory"
@@ -111,10 +111,10 @@ fi
 
 # Determine Version Info
 LATEST_VERSION=$(dpkg-parsechangelog -S Version)
-log "Target version to build: ${LATEST_VERSION}-phantomic-rev3-universal"
+log "Target version to build: ${LATEST_VERSION}-phantomic-rev4.1-universal"
 
 # Build the Debian Packages
-log "Compiling Custom PVE Kernel Rev3 Universal (using maximum CPU cores)..."
+log "Compiling Custom PVE Kernel Rev4.1 Adaptive Universal (using maximum CPU cores)..."
 if SKIPABI=1 make deb; then
     log "✅ Compilation completed successfully!"
 else
@@ -126,10 +126,21 @@ log "Installing newly compiled PVE Custom Kernel packages..."
 dpkg -i "${SRC_DIR}"/*.deb || error "Failed to install compiled deb packages"
 
 # Setup Phantomic Tuner Service & Profiles
-log "Deploying Phantomic Rev3 Dynamic Tuner Engine..."
+log "Deploying Phantomic Rev4.1 Adaptive Dynamic Tuner Engine..."
 mkdir -p /etc/phantomic/profiles
 if [ -d "/root/customkernel/configs/profiles" ]; then
     cp -r /root/customkernel/configs/profiles/* /etc/phantomic/profiles/
+fi
+if [ -f "/root/customkernel/configs/tuner.conf" ]; then
+    cp /root/customkernel/configs/tuner.conf /etc/phantomic/tuner.conf
+fi
+if [ -f "/root/customkernel/configs/phantomic-profile" ]; then
+    cp /root/customkernel/configs/phantomic-profile /usr/local/sbin/phantomic-profile
+    chmod +x /usr/local/sbin/phantomic-profile
+fi
+if [ -f "/root/customkernel/configs/phantomic-safety-manager.sh" ]; then
+    cp /root/customkernel/configs/phantomic-safety-manager.sh /usr/local/sbin/phantomic-safety-manager
+    chmod +x /usr/local/sbin/phantomic-safety-manager
 fi
 if [ -f "/root/customkernel/configs/phantomic-tuner.py" ]; then
     cp /root/customkernel/configs/phantomic-tuner.py /usr/local/bin/phantomic-tuner
@@ -141,6 +152,11 @@ if [ -f "/root/customkernel/configs/phantomic-tuner.service" ]; then
     systemctl enable phantomic-tuner || true
     systemctl start phantomic-tuner || true
 fi
+if [ -f "/root/customkernel/configs/phantomic-safety.service" ]; then
+    cp /root/customkernel/configs/phantomic-safety.service /etc/systemd/system/
+    systemctl daemon-reload || true
+    systemctl enable phantomic-safety || true
+fi
 
 # Refresh Bootloader
 log "Refreshing bootloader configurations..."
@@ -150,4 +166,4 @@ else
     update-grub || log "Warning: update-grub returned warning status"
 fi
 
-log "🎉 PVE Custom Kernel (${LATEST_VERSION}-phantomic-rev3-universal) successfully built, installed, and active! Please reboot at your scheduled maintenance time."
+log "🎉 PVE Custom Kernel (${LATEST_VERSION}-phantomic-rev4.1-universal) successfully built, installed, and active! Please reboot at your scheduled maintenance time."

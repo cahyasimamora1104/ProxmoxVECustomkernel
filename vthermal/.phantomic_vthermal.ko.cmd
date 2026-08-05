@@ -1,0 +1,1 @@
+savedcmd_phantomic_vthermal.ko := ld -r -m elf_x86_64 -z noexecstack --no-warn-rwx-segments --build-id=sha1  -T /usr/src/linux-headers-7.0.14-7-phantomic-rev4-global-pve/scripts/module.lds -o phantomic_vthermal.ko phantomic_vthermal.o phantomic_vthermal.mod.o .module-common.o

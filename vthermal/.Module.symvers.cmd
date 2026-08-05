@@ -1,0 +1,1 @@
+savedcmd_Module.symvers :=  /usr/src/linux-headers-7.0.14-7-phantomic-rev4-global-pve/scripts/mod/modpost -M -m -b -x -a      -o Module.symvers -T modules.order -i /usr/src/linux-headers-7.0.14-7-phantomic-rev4-global-pve/Module.symvers -e 

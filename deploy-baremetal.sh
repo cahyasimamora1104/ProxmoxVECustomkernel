@@ -67,7 +67,7 @@ install_kernel() {
     pkgs=$(find "${PKG_DIR}" -maxdepth 1 -name "proxmox-kernel-*${KERNEL_FLAVOR}*.deb" -o -name "proxmox-headers-*${KERNEL_FLAVOR}*.deb" 2>/dev/null | grep -v 'dbgsym' || true)
 
     if [[ -z "$pkgs" ]]; then
-        pkgs=$(find "${PKG_DIR}" -maxdepth 1 -name "proxmox-kernel-*.deb" -o -name "proxmox-headers-*.deb" 2>/dev/null | grep -v 'dbgsym' | grep -E 'rev4-experimental|rev3-universal' || true)
+        pkgs=$(find "${PKG_DIR}" -maxdepth 1 -name "proxmox-kernel-*.deb" -o -name "proxmox-headers-*.deb" 2>/dev/null | grep -v 'dbgsym' | grep -E 'rev4-global|rev4-experimental|rev3-universal' || true)
     fi
 
     if [[ -n "$pkgs" ]]; then
@@ -82,7 +82,7 @@ install_kernel() {
 
 # --- Deploy Tuner & Profiles ---
 deploy_tuner() {
-    log "Deploying Dynamic Tuner Engine and Overcommit Profiles..."
+    log "Deploying Phantomic Rev4.1 Adaptive Dynamic Tuner Engine..."
 
     mkdir -p /etc/phantomic/profiles
     if [[ -d "${SCRIPT_DIR}/configs/profiles" ]]; then
@@ -90,10 +90,33 @@ deploy_tuner() {
         success "Profiles deployed to /etc/phantomic/profiles/"
     fi
 
+    if [[ -f "${SCRIPT_DIR}/configs/tuner.conf" ]]; then
+        cp "${SCRIPT_DIR}/configs/tuner.conf" /etc/phantomic/tuner.conf
+        success "Tuner configuration deployed to /etc/phantomic/tuner.conf"
+    fi
+
+    if [[ -f "${SCRIPT_DIR}/configs/phantomic-ctl" ]]; then
+        cp "${SCRIPT_DIR}/configs/phantomic-ctl" /usr/local/sbin/phantomic-ctl
+        chmod +x /usr/local/sbin/phantomic-ctl
+        success "phantomic-ctl legacy controller deployed to /usr/local/sbin/phantomic-ctl"
+    fi
+
+    if [[ -f "${SCRIPT_DIR}/configs/phantomic-profile" ]]; then
+        cp "${SCRIPT_DIR}/configs/phantomic-profile" /usr/local/sbin/phantomic-profile
+        chmod +x /usr/local/sbin/phantomic-profile
+        success "phantomic-profile CLI deployed to /usr/local/sbin/phantomic-profile"
+    fi
+
+    if [[ -f "${SCRIPT_DIR}/configs/phantomic-safety-manager.sh" ]]; then
+        cp "${SCRIPT_DIR}/configs/phantomic-safety-manager.sh" /usr/local/sbin/phantomic-safety-manager
+        chmod +x /usr/local/sbin/phantomic-safety-manager
+        success "phantomic-safety-manager script deployed to /usr/local/sbin/phantomic-safety-manager"
+    fi
+
     if [[ -f "${SCRIPT_DIR}/configs/phantomic-tuner.py" ]]; then
         cp "${SCRIPT_DIR}/configs/phantomic-tuner.py" /usr/local/bin/phantomic-tuner
         chmod +x /usr/local/bin/phantomic-tuner
-        success "Tuner binary deployed to /usr/local/bin/phantomic-tuner"
+        success "Tuner daemon executable deployed to /usr/local/bin/phantomic-tuner"
     fi
 
     if [[ -f "${SCRIPT_DIR}/configs/phantomic-tuner.service" ]]; then
@@ -101,7 +124,14 @@ deploy_tuner() {
         systemctl daemon-reload || true
         systemctl enable phantomic-tuner || true
         systemctl restart phantomic-tuner || true
-        success "phantomic-tuner.service enabled and started"
+        success "phantomic-tuner.service enabled and restarted"
+    fi
+
+    if [[ -f "${SCRIPT_DIR}/configs/phantomic-safety.service" ]]; then
+        cp "${SCRIPT_DIR}/configs/phantomic-safety.service" /etc/systemd/system/
+        systemctl daemon-reload || true
+        systemctl enable phantomic-safety || true
+        success "phantomic-safety.service watchdog enabled"
     fi
 }
 
@@ -153,15 +183,32 @@ GRUBEOF
 verify_install() {
     log "Verifying installation..."
 
-    if [[ -f /usr/local/bin/phantomic-tuner ]]; then
-        success "phantomic-tuner engine is installed."
-        /usr/local/bin/phantomic-tuner --dry-run || true
+    if [[ -f /usr/local/sbin/phantomic-profile ]]; then
+        success "phantomic-profile CLI is installed."
+        /usr/local/sbin/phantomic-profile status || true
     fi
 
     success "Verification check completed!"
 }
 
+# --- Remote Deploy ---
+remote_deploy() {
+    local target_host="$1"
+    local target_user="${2:-root}"
+    local ssh_opts="-i /root/.ssh/phantomic_controller -o StrictHostKeyChecking=no"
 
+    log "Deploying ${KERNEL_FLAVOR} to remote host: ${target_user}@${target_host}"
+
+    ssh $ssh_opts "${target_user}@${target_host}" "mkdir -p /tmp/phantomic-deploy/configs"
+    
+    log "Transferring .deb packages and scripts (skipping large source directories)..."
+    scp $ssh_opts "${SCRIPT_DIR}/"*.deb "${SCRIPT_DIR}/deploy-baremetal.sh" "${target_user}@${target_host}:/tmp/phantomic-deploy/"
+    scp $ssh_opts -r "${SCRIPT_DIR}/configs/"* "${target_user}@${target_host}:/tmp/phantomic-deploy/configs/"
+
+    ssh $ssh_opts "${target_user}@${target_host}" "chmod +x /tmp/phantomic-deploy/deploy-baremetal.sh && /tmp/phantomic-deploy/deploy-baremetal.sh --local"
+
+    success "Remote deployment completed!"
+}
 
 # --- Main ---
 main() {

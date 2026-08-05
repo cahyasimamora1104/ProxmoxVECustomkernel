@@ -1,11 +1,13 @@
 [Unit]
-Description=Phantomic Rev3 Dynamic Architecture & Memory Overcommit Tuner
+Description=Phantomic Rev4.1 Adaptive Universal Tuner Daemon
 After=network.target local-fs.target
 
 [Service]
-Type=oneshot
-ExecStart=/usr/local/bin/phantomic-tuner --mode overcommit
-RemainAfterExit=yes
+Type=simple
+Environment=LD_PRELOAD=
+ExecStart=/usr/local/bin/phantomic-tuner --daemon
+Restart=always
+RestartSec=10
 
 [Install]
 WantedBy=multi-user.target

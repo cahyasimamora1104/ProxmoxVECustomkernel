@@ -1,0 +1,12 @@
+[Unit]
+Description=Phantomic Boot Safety Manager Watchdog
+After=local-fs.target
+Before=phantomic-tuner.service
+
+[Service]
+Type=simple
+ExecStart=/usr/local/sbin/phantomic-safety-manager
+Restart=no
+
+[Install]
+WantedBy=multi-user.target
