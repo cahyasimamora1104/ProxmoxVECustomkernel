@@ -155,7 +155,7 @@ GRUB_CMDLINE_LINUX=""
 GRUB_DISABLE_OS_PROBER=true
 GRUBEOF
 
-    # Detect installed phantomic kernel image in /boot for pinning
+    # Detect installed phantomic kernel image in /boot
     local target_kver
     target_kver=$(ls -1 /boot/vmlinuz-*${KERNEL_FLAVOR}* 2>/dev/null | head -n 1 | sed 's|/boot/vmlinuz-||' || true)
 
@@ -163,10 +163,8 @@ GRUBEOF
         target_kver=$(ls -1 /boot/vmlinuz-*phantomic* 2>/dev/null | head -n 1 | sed 's|/boot/vmlinuz-||' || true)
     fi
 
-    if [[ -n "$target_kver" ]] && command -v proxmox-boot-tool &>/dev/null; then
-        log "Pinning kernel ${target_kver} via proxmox-boot-tool..."
-        proxmox-boot-tool kernel pin "${target_kver}" || warn "proxmox-boot-tool pin had warnings"
-    fi
+    # Do not auto-pin the kernel. Pinning should only happen after staging and boot confirmation.
+    log "Skipping automatic kernel pinning. Please test using 'phantomic-profile stage ${target_kver}'."
 
     if command -v proxmox-boot-tool &>/dev/null && [[ -f /etc/kernel/proxmox-boot-uuids ]]; then
         log "Using proxmox-boot-tool to refresh boot config..."
